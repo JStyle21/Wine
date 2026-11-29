@@ -132,6 +132,16 @@ test('a catalog image opens the product details without triggering edit', async 
 });
 
 
+test('catalog cards leave pickup estimates to the pending-orders view', async () => {
+  const product = { ...products[0], dateOfPurchase: '2026-11-23T14:34:00.000Z', estimatedPickupDate: '2099-12-15',
+    pickupEstimate: { start: '2027-01-23', end: '2027-02-23', basisDate: '2026-11-23', basis: 'purchase' } };
+  await act(async () => root.render(<ProductCard product={product} onEdit={jest.fn()} onDelete={jest.fn()} onToggleField={jest.fn()} />));
+  expect(container.textContent).toContain('נרכש');
+  expect(container.textContent).not.toContain('צפי');
+  await act(async () => root.render(<PendingOrders orders={getPendingOrders([product])} onOpenProduct={jest.fn()} onReceive={jest.fn()} onUpdateStatus={jest.fn()} />));
+  expect(document.body.textContent).toContain('צפי');
+});
+
 test('card money rounds up without changing saved prices or ABV', async () => {
   const product = { ...products[0], price: 53.75, quantityBought: 2, alcoholPercent: 13.5 };
   await act(async () => root.render(<ProductCard product={product} onEdit={jest.fn()} onDelete={jest.fn()} onToggleField={jest.fn()} />));

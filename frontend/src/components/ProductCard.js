@@ -25,7 +25,7 @@ import {
 import { formatWholeMoney } from '../formatters';
 import { TYPE_LABELS, COUNTRY_LABELS, WINE_TYPE_LABELS, getLabel } from '../constants';
 import { getImageIssue, getMissingFields } from '../catalogQuality';
-import { formatOrderDate, pickupEstimateText, isEventProduct } from '../pendingOrders';
+import { formatOrderDate, isEventProduct } from '../pendingOrders';
 import ProductImage from './ProductImage';
 import { getInactiveReason } from '../collectionState';
 import { vintageLabel } from '../productFamilies';
@@ -55,7 +55,6 @@ const ProductCard = memo(function ProductCard({
   const purchaseDate = formatOrderDate((product.dateOfPurchase || '').slice(0, 10));
   const imageIssue = getImageIssue(product);
   const inactiveReason = getInactiveReason(product);
-  const pickupEstimate = pickupEstimateText(product, { hideCalculated: product.importMetadata?.orderStatus === 'מוכן לאיסוף' });
   return (
     <Card
       data-inactive={Boolean(inactiveReason)}
@@ -175,11 +174,7 @@ const ProductCard = memo(function ProductCard({
           </Typography>
         )}
         {product.bought && <Chip size="small" color="success" label="נרכש" sx={{ mt: 1 }} />}
-        {product.pickupStatus ? (
-          <Box sx={{ mt: 1 }}><Chip label="נאסף" size="small" color="success" /></Box>
-        ) : pickupEstimate ? (
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{pickupEstimate}</Typography>
-        ) : null}
+        {product.pickupStatus && <Box sx={{ mt: 1 }}><Chip label="נאסף" size="small" color="success" /></Box>}
         {product.url && (
           <Button
             size="small"
