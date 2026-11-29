@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { api } from './services/api';
 import createCache from '@emotion/cache';
 import { CacheProvider } from '@emotion/react';
@@ -12,49 +12,41 @@ import {
   Box,
   Grid,
   Paper,
-  Card,
-  CardContent,
-  CardMedia,
-  CardActions,
   AppBar,
   Toolbar,
   Typography,
   Button,
   IconButton,
-  TextField,
-  Select,
-  MenuItem,
-  FormControl,
-  InputLabel,
-  Checkbox,
-  FormControlLabel,
   Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
-  Chip,
+  DialogContentText,
   CircularProgress,
   Alert,
-  Divider,
-  InputAdornment,
+  Snackbar,
+  Tooltip,
   useMediaQuery,
 } from '@mui/material';
 import {
   Add as AddIcon,
-  Star as StarIcon,
-  StarBorder as StarBorderIcon,
-  CheckCircle as CheckCircleIcon,
-  RadioButtonUnchecked as UncheckedIcon,
-  Edit as EditIcon,
-  Delete as DeleteIcon,
   Logout as LogoutIcon,
-  Search as SearchIcon,
-  Link as LinkIcon,
-  RateReview as ReviewIcon,
-  Bookmark as BookmarkIcon,
+  Lock as LockIcon,
   DarkMode as DarkModeIcon,
   LightMode as LightModeIcon,
+  Clear as ClearIcon,
+  WineBar as WineBarIcon,
+  SearchOff as SearchOffIcon,
 } from '@mui/icons-material';
+
+import { AuthForm, ProductForm, ProductDetailsDialog, FilterPanel, PendingOrders, WindowedProductGrid } from './components';
+import { DEFAULT_FILTERS } from './constants';
+import { getPendingOrders } from './pendingOrders';
+import { compactProduct, filterAndSortProducts, countryOptionsForType, userDataFilters, selectedFilterValues } from './catalogFilters';
+import { formatWholeMoney } from './formatters';
+import ProjectComparisonDialog from './components/ProjectComparisonDialog';
+import ChangePasswordDialog from './components/ChangePasswordDialog';
+import { groupProductRecords } from './productFamilies';
 
 // Create RTL cache
 const cacheRtl = createCache({
@@ -62,12 +54,48 @@ const cacheRtl = createCache({
   stylisPlugins: [prefixer, rtlPlugin],
 });
 
+const statCardSx = {
+  p: { xs: 1, sm: 1.25 },
+  textAlign: 'center',
+  height: '100%',
+  boxSizing: 'border-box',
+  display: 'flex',
+  flexDirection: 'column',
+  minHeight: 96,
+  gap: 0.5,
+  fontVariantNumeric: 'tabular-nums',
+  alignItems: 'center',
+  justifyContent: 'center',
+  columnGap: 1,
+};
+
+const statLabelSx = { fontSize: { xs: '0.75rem', sm: '0.875rem' }, minHeight: '2.8em', display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1.4 };
+
+const pageContainerSx = {
+  width: { xs: '100%', md: '80%' },
+  px: { xs: 1, sm: 2, md: 3 },
+};
+
+const statsFromResponse = data => ({
+  totalCount: data.totalCount || 0,
+  totalSpent: data.totalSpent || 0,
+  totalLiked: data.totalLiked ?? 0,
+  totalReviewed: data.totalReviewed ?? 0,
+  totalStock: data.totalStock ?? 0,
+  stockItems: data.stockItems ?? 0,
+  inStockCount: data.inStockCount,
+  countryOptions: data.countryOptions || [],
+  totalItems: data.totalItems || 0,
+  yearlyStats: data.yearlyStats || [],
+});
+
 const getTheme = (mode) => createTheme({
   direction: 'rtl',
   palette: {
     mode,
     primary: {
-      main: '#722f37',
+      main: mode === 'dark' ? '#c57582' : '#722f37',
+      contrastText: mode === 'dark' ? '#251719' : '#ffffff',
     },
     secondary: {
       main: '#4A0E1E',
@@ -90,41 +118,11 @@ const getTheme = (mode) => createTheme({
     fontFamily: '"Roboto", "Helvetica", "Arial", sans-serif',
   },
   components: {
-    MuiInputLabel: {
-      styleOverrides: {
-        root: {
-          // Use left values - RTL plugin will flip to right
-          left: '28px !important',
-          right: 'auto !important',
-          transformOrigin: 'top left !important',
-          '&.MuiInputLabel-shrink': {
-            left: '10px',
-            right: 'auto',
-          },
-        },
-        outlined: {
-          left: '28px !important',
-          right: 'auto !important',
-          '&.MuiInputLabel-shrink': {
-            left: '10px',
-            right: 'auto',
-          },
-        },
-      },
-    },
+    MuiButton: { styleOverrides: { root: { minHeight: 44, lineHeight: 1.4, textAlign: 'center', alignItems: 'center', justifyContent: 'center' } } },
     MuiOutlinedInput: {
       styleOverrides: {
-        root: {
-          '& .MuiOutlinedInput-notchedOutline': {
-            textAlign: 'right',
-          },
-          '& .MuiOutlinedInput-notchedOutline legend': {
-            textAlign: 'right',
-            marginLeft: '8px',
-          },
-        },
         input: {
-          textAlign: 'right',
+          textAlign: 'start',
           '&::-webkit-outer-spin-button, &::-webkit-inner-spin-button': {
             WebkitAppearance: 'none',
             margin: 0,
@@ -151,23 +149,16 @@ const getTheme = (mode) => createTheme({
     MuiMenuItem: {
       styleOverrides: {
         root: {
-          direction: 'rtl',
-          textAlign: 'right',
-          justifyContent: 'flex-end',
-          '& .MuiListItemText-root': {
-            textAlign: 'right',
-          },
+          textAlign: 'start',
+          justifyContent: 'flex-start',
+          '& .MuiListItemText-root': { textAlign: 'start' },
         },
       },
     },
     MuiMenu: {
-      styleOverrides: {
-        paper: {
-          direction: 'rtl',
-        },
-        list: {
-          direction: 'rtl',
-        },
+      defaultProps: {
+        PaperProps: { dir: 'rtl' },
+        MenuListProps: { dir: 'rtl' },
       },
     },
     MuiInputAdornment: {
@@ -197,77 +188,6 @@ const getTheme = (mode) => createTheme({
   },
 });
 
-// English values for database, Hebrew labels for display
-const TYPES = ['Wine', 'Whisky', 'Vodka', 'Rum', 'Gin', 'Tequila', 'Brandy', 'Other'];
-const TYPE_LABELS = {
-  'Wine': 'יין',
-  'Whisky': 'וויסקי',
-  'Vodka': 'וודקה',
-  'Rum': 'רום',
-  'Gin': "ג'ין",
-  'Tequila': 'טקילה',
-  'Brandy': 'ברנדי',
-  'Other': 'אחר'
-};
-
-const WINE_TYPES = ['Red', 'White', 'Rosé', 'Sparkling', 'Dessert', 'Fortified'];
-const WINE_TYPE_LABELS = {
-  'Red': 'אדום',
-  'White': 'לבן',
-  'Rosé': 'רוזה',
-  'Sparkling': 'מבעבע',
-  'Dessert': 'קינוח',
-  'Fortified': 'מחוזק'
-};
-
-const COUNTRIES = [
-  'France', 'Italy', 'Spain', 'Portugal', 'Germany', 'Austria', 'Greece', 'Hungary',
-  'USA', 'Canada', 'Mexico',
-  'Argentina', 'Chile', 'Brazil', 'Uruguay', 'Peru',
-  'Australia', 'New Zealand',
-  'South Africa', 'Morocco', 'Tunisia', 'Algeria',
-  'Israel', 'Lebanon', 'Turkey', 'Georgia', 'Armenia',
-  'Scotland', 'Ireland', 'England', 'Wales',
-  'Japan', 'China', 'India', 'Taiwan', 'Thailand',
-  'Russia', 'Ukraine', 'Poland', 'Czech Republic', 'Slovakia', 'Slovenia', 'Croatia', 'Serbia', 'Romania', 'Bulgaria', 'Moldova',
-  'Switzerland', 'Belgium', 'Netherlands', 'Luxembourg',
-  'Cyprus', 'Malta',
-  'Cuba', 'Jamaica', 'Barbados', 'Dominican Republic', 'Puerto Rico',
-  'Venezuela', 'Colombia', 'Panama',
-  'Philippines', 'Indonesia',
-  'Other'
-];
-
-const COUNTRY_LABELS = {
-  'France': 'צרפת', 'Italy': 'איטליה', 'Spain': 'ספרד', 'Portugal': 'פורטוגל', 'Germany': 'גרמניה',
-  'Austria': 'אוסטריה', 'Greece': 'יוון', 'Hungary': 'הונגריה',
-  'USA': 'ארה"ב', 'Canada': 'קנדה', 'Mexico': 'מקסיקו',
-  'Argentina': 'ארגנטינה', 'Chile': 'צ׳ילה', 'Brazil': 'ברזיל', 'Uruguay': 'אורוגוואי', 'Peru': 'פרו',
-  'Australia': 'אוסטרליה', 'New Zealand': 'ניו זילנד',
-  'South Africa': 'דרום אפריקה', 'Morocco': 'מרוקו', 'Tunisia': 'טוניסיה', 'Algeria': 'אלג׳יריה',
-  'Israel': 'ישראל', 'Lebanon': 'לבנון', 'Turkey': 'טורקיה', 'Georgia': 'גאורגיה', 'Armenia': 'ארמניה',
-  'Scotland': 'סקוטלנד', 'Ireland': 'אירלנד', 'England': 'אנגליה', 'Wales': 'וויילס',
-  'Japan': 'יפן', 'China': 'סין', 'India': 'הודו', 'Taiwan': 'טייוואן', 'Thailand': 'תאילנד',
-  'Russia': 'רוסיה', 'Ukraine': 'אוקראינה', 'Poland': 'פולין', 'Czech Republic': 'צ׳כיה',
-  'Slovakia': 'סלובקיה', 'Slovenia': 'סלובניה', 'Croatia': 'קרואטיה', 'Serbia': 'סרביה',
-  'Romania': 'רומניה', 'Bulgaria': 'בולגריה', 'Moldova': 'מולדובה',
-  'Switzerland': 'שוויץ', 'Belgium': 'בלגיה', 'Netherlands': 'הולנד', 'Luxembourg': 'לוקסמבורג',
-  'Cyprus': 'קפריסין', 'Malta': 'מלטה',
-  'Cuba': 'קובה', 'Jamaica': 'ג׳מייקה', 'Barbados': 'ברבדוס', 'Dominican Republic': 'הרפובליקה הדומיניקנית', 'Puerto Rico': 'פוארטו ריקו',
-  'Venezuela': 'וונצואלה', 'Colombia': 'קולומביה', 'Panama': 'פנמה',
-  'Philippines': 'פיליפינים', 'Indonesia': 'אינדונזיה',
-  'Other': 'אחר'
-};
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const MONTH_LABELS = {
-  'Jan': 'ינו׳', 'Feb': 'פבר׳', 'Mar': 'מרץ', 'Apr': 'אפר׳', 'May': 'מאי', 'Jun': 'יוני',
-  'Jul': 'יולי', 'Aug': 'אוג׳', 'Sep': 'ספט׳', 'Oct': 'אוק׳', 'Nov': 'נוב׳', 'Dec': 'דצמ׳'
-};
-
-// Helper function to get Hebrew label
-const getLabel = (value, labels) => labels[value] || value;
-
 function App() {
   const prefersDarkMode = useMediaQuery('(prefers-color-scheme: dark)');
   const [mode, setMode] = useState(() => {
@@ -284,129 +204,322 @@ function App() {
   };
 
   const [user, setUser] = useState(null);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [authNotice, setAuthNotice] = useState('');
   const [authLoading, setAuthLoading] = useState(true);
-  const [products, setProducts] = useState([]);
-  const [stats, setStats] = useState({ totalCount: 0, totalSpent: 0, totalLiked: 0, totalItems: 0, yearlyStats: [] });
-  const [loading, setLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authRetry, setAuthRetry] = useState(0);
+  const [allProducts, setAllProducts] = useState([]);
+  const [stats, setStats] = useState({ totalCount: 0, totalSpent: 0, totalLiked: 0, totalReviewed: 0, totalStock: 0, stockItems: 0, totalItems: 0, yearlyStats: [] });
+  const [hasLoadedStats, setHasLoadedStats] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [showForm, setShowForm] = useState(false);
+  const [comparisonOpen, setComparisonOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
   const [editingProduct, setEditingProduct] = useState(null);
-  const [filters, setFilters] = useState({
-    search: '',
-    type: '',
-    country: '',
-    wineType: '',
-    fav: '',
-    purchased: '',
-    reviewed: '',
-    interested: '',
-    sortBy: 'createdAt',
-    order: 'desc',
-  });
+  const [detailProductId, setDetailProductId] = useState(null);
+  const [detailRecords, setDetailRecords] = useState([]);
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  const [deleteConfirm, setDeleteConfirm] = useState({ open: false, product: null });
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+  const [filtersExpanded, setFiltersExpanded] = useState(true);
+  const [catalogView, setCatalogView] = useState('purchased');
+  const catalogScopeRef = useRef('purchased');
+  const completeCatalogRef = useRef(false);
+  const activeRequestRef = useRef(null);
+  const statsRequestRef = useRef(0);
 
   useEffect(() => {
+    let current = true;
     const token = localStorage.getItem('token');
     if (token) {
+      setAuthLoading(true);
+      setAuthError('');
       api.getMe()
-        .then(userData => setUser(userData))
-        .catch(() => {
-          localStorage.removeItem('token');
-          setUser(null);
+        .then(userData => {
+          if (current) setUser(userData);
         })
-        .finally(() => setAuthLoading(false));
+        .catch(err => {
+          if (!current) return;
+          if (err.status === 401 || err.status === 403 || err.status === 404) {
+            localStorage.removeItem('token');
+            setUser(null);
+          } else {
+            setAuthError('לא ניתן להתחבר לשרת. יש לבדוק שהשרת פועל ולנסות שוב.');
+          }
+        })
+        .finally(() => {
+          if (current) setAuthLoading(false);
+        });
     } else {
       setAuthLoading(false);
     }
-  }, []);
+    return () => { current = false; };
+  }, [authRetry]);
 
   const fetchProducts = useCallback(async () => {
     if (!user) return;
+    activeRequestRef.current?.abort();
+    const controller = new AbortController();
+    activeRequestRef.current = controller;
     try {
       setLoading(true);
-      const data = await api.getProducts(filters);
-      setProducts(data.products || []);
-      setStats({
-        totalCount: data.totalCount || 0,
-        totalSpent: data.totalSpent || 0,
-        totalLiked: data.totalLiked || 0,
-        totalItems: data.totalItems || 0,
-        yearlyStats: data.yearlyStats || [],
-      });
+      const scope = catalogScopeRef.current;
+      const data = await api.getProducts({ compact: true, ...(scope === 'purchased' && { purchased: true }) }, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      completeCatalogRef.current = scope === 'all';
+      setAllProducts((data.products || []).map(compactProduct));
+      setStats(statsFromResponse(data));
+      setHasLoadedStats(true);
       setError(null);
     } catch (err) {
+      if (controller.signal.aborted) return;
       if (err.message === 'Unauthorized') {
         localStorage.removeItem('token');
         setUser(null);
       } else {
-        setError(err.message);
+        setError('לא ניתן לטעון את הפריטים. יש לנסות שוב.');
       }
     } finally {
-      setLoading(false);
+      if (activeRequestRef.current === controller) {
+        activeRequestRef.current = null;
+        setLoading(false);
+      }
     }
-  }, [filters, user]);
+  }, [user]);
 
   useEffect(() => {
-    if (user) fetchProducts();
+    if (!user) return undefined;
+    activeRequestRef.current?.abort();
+    fetchProducts();
+    return () => {
+      activeRequestRef.current?.abort();
+    };
   }, [fetchProducts, user]);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
+    setPasswordOpen(false);
+    activeRequestRef.current?.abort();
+    statsRequestRef.current += 1;
     localStorage.removeItem('token');
     setUser(null);
-    setProducts([]);
-  };
+    catalogScopeRef.current = 'purchased';
+    completeCatalogRef.current = false;
+    setCatalogView('purchased');
+    setFilters(DEFAULT_FILTERS);
+    setAllProducts([]);
+    setDetailProductId(null);
+    setStats({ totalCount: 0, totalSpent: 0, totalLiked: 0, totalReviewed: 0, totalStock: 0, stockItems: 0, totalItems: 0, yearlyStats: [] });
+    setHasLoadedStats(false);
+    setLoading(true);
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('wine-session-expired', handleLogout);
+    return () => window.removeEventListener('wine-session-expired', handleLogout);
+  }, [handleLogout]);
 
   const handleFilterChange = (key, value) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
+    if (key === 'userData') {
+      setFilters(previous => ({ ...previous, ...userDataFilters(value) }));
+      return;
+    }
+    setFilters(prev => ({ ...prev, [key]: value, ...(key === 'type' ? { ...(!selectedFilterValues(value).includes('Wine') ? { wineType: '' } : {}), country: selectedFilterValues(prev.country).filter(country => countryOptionsForType(stats.countryOptions, value).includes(country)) } : {}) }));
   };
+
+  const handleClearFilters = () => {
+    setFilters(DEFAULT_FILTERS);
+    handleCatalogViewChange('purchased');
+  };
+
+  const handleCatalogViewChange = (view) => {
+    if (view === 'pending') setFilters(DEFAULT_FILTERS);
+    const scope = view === 'all' || view === 'stock' ? 'all' : 'purchased';
+    if (!completeCatalogRef.current && (catalogScopeRef.current !== scope || (scope === 'all' && !activeRequestRef.current))) {
+      catalogScopeRef.current = scope;
+      fetchProducts();
+    }
+    setCatalogView(view);
+  };
+
+  const hasActiveFilters = useMemo(() => {
+    return filters.search || selectedFilterValues(filters.type).length > 0 || selectedFilterValues(filters.country).length > 0 || filters.wineType ||
+      filters.fav || filters.purchased || filters.reviewed || filters.interested ||
+      filters.sortBy !== DEFAULT_FILTERS.sortBy || filters.order !== DEFAULT_FILTERS.order;
+  }, [filters]);
+
+  // Keyboard shortcut for Add New (Ctrl+N)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'n' && user && !showForm) {
+        e.preventDefault();
+        handleAddNew();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [user, showForm]);
 
   const handleAddNew = () => {
     setEditingProduct(null);
+    setFormError('');
     setShowForm(true);
   };
 
   const handleEdit = (product) => {
     setEditingProduct(product);
+    setFormError('');
     setShowForm(true);
   };
 
-  const handleDelete = async (product) => {
-    if (window.confirm(`למחוק את "${product.name}"?`)) {
+  const showSnackbar = (message, severity = 'success') => {
+    setSnackbar({ open: true, message, severity });
+  };
+
+  const refreshStats = async () => {
+    const request = ++statsRequestRef.current;
+    try {
+      const data = await api.getProducts({ limit: 0 });
+      if (request === statsRequestRef.current) setStats(statsFromResponse(data));
+    } catch {
+      if (request === statsRequestRef.current) showSnackbar('הפריט נשמר, אך לא ניתן לעדכן את הסיכום. יש לרענן את הדף.', 'warning');
+    }
+  };
+
+  const handleDeleteClick = (product) => {
+    setDeleteConfirm({ open: true, product });
+  };
+
+  const handleDeleteConfirm = async () => {
+    const product = deleteConfirm.product;
+    setDeleteConfirm({ open: false, product: null });
+    if (product) {
       try {
         await api.deleteProduct(product._id);
-        fetchProducts();
+        setAllProducts(previous => previous.filter(item => item._id !== product._id));
+        showSnackbar('הפריט נמחק בהצלחה');
+        refreshStats();
       } catch (err) {
-        alert(err.message);
+        showSnackbar('לא ניתן למחוק את הפריט. יש לנסות שוב.', 'error');
       }
     }
+  };
+
+  const handleDeleteCancel = () => {
+    setDeleteConfirm({ open: false, product: null });
   };
 
   const handleFormClose = () => {
     setShowForm(false);
     setEditingProduct(null);
+    setFormError('');
   };
 
   const handleFormSubmit = async (productData) => {
+    if (saving) return;
+    setSaving(true);
+    setFormError('');
     try {
+      let result;
       if (editingProduct) {
-        await api.updateProduct(editingProduct._id, productData);
+        result = await api.updateProduct(editingProduct._id, productData);
+        applyUpdatedProducts([result]);
+        showSnackbar('הפריט עודכן בהצלחה');
       } else {
-        await api.createProduct(productData);
+        result = await api.createProduct(productData);
+        setAllProducts(previous => [compactProduct(result), ...previous]);
+        showSnackbar('הפריט נוסף בהצלחה');
       }
       handleFormClose();
-      fetchProducts();
+      refreshStats();
     } catch (err) {
-      alert(err.message);
+      if (err.message.includes('duplicate') || err.message.includes('409') || err.message.includes('exists')) {
+        setFormError('פריט עם שם זה כבר קיים');
+      } else {
+        setFormError('לא ניתן לשמור את הפריט. יש לנסות שוב.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleStockChange = async (product, stock) => {
+    try {
+      const updated = await api.updateProduct(product._id, { stock });
+      applyUpdatedProducts([updated]);
+      setDetailRecords(previous => previous.map(record => record._id === updated._id ? { ...record, stock: updated.stock } : record));
+      refreshStats();
+      return updated;
+    } catch {
+      showSnackbar('לא ניתן לעדכן את המלאי. יש לנסות שוב.', 'error');
     }
   };
 
   const handleToggleField = async (product, field) => {
     try {
-      await api.updateProduct(product._id, { [field]: !product[field] });
-      fetchProducts();
+      const updated = await api.updateProduct(product._id, { [field]: !product[field] });
+      applyUpdatedProducts([updated]);
+      if (['bought', 'liked', 'reviewed'].includes(field)) refreshStats();
+      return updated;
     } catch (err) {
-      alert(err.message);
+      showSnackbar('לא ניתן לעדכן את הפריט. יש לנסות שוב.', 'error');
     }
   };
+
+  const applyUpdatedProducts = (updates) => {
+    const byId = new Map(updates.map(product => [product._id, compactProduct(product)]));
+    setAllProducts(previous => previous.map(product => byId.get(product._id) || product));
+  };
+
+  const handleOrderStatusUpdate = async (order, status) => {
+    const updatedAt = new Date().toISOString();
+    const results = await Promise.allSettled(order.items.map(({ product }) => api.updateProduct(product._id, {
+      'importMetadata.orderStatus': status,
+      'importMetadata.orderStatusUpdatedAt': updatedAt,
+      'importMetadata.orderStatusSource': 'manual',
+    })));
+    const updated = results.filter(result => result.status === 'fulfilled').map(result => result.value);
+    applyUpdatedProducts(updated);
+    if (updated.length !== results.length) {
+      throw new Error(`עודכנו ${updated.length} מתוך ${results.length} פריטים. יש לנסות שוב.`);
+    }
+    showSnackbar('סטטוס ההזמנה עודכן');
+  };
+
+  const handleReceiveProduct = async (product) => {
+    const updated = await api.updateProduct(product._id, { pickupStatus: true });
+    applyUpdatedProducts([updated]);
+    showSnackbar('הפריט סומן כהתקבל');
+  };
+
+  const pendingOrders = useMemo(() => getPendingOrders(allProducts), [allProducts]);
+  const products = useMemo(() => filterAndSortProducts(allProducts, filters), [allProducts, filters]);
+  const availableCountries = useMemo(() => countryOptionsForType(stats.countryOptions, filters.type), [stats.countryOptions, filters.type]);
+  useEffect(() => {
+    const selected = selectedFilterValues(filters.country);
+    if (hasLoadedStats && selected.some(country => !availableCountries.includes(country))) {
+      setFilters(previous => ({ ...previous, country: selectedFilterValues(previous.country).filter(country => availableCountries.includes(country)) }));
+    }
+  }, [hasLoadedStats, availableCountries, filters.country]);
+  const detailProduct = allProducts.find(product => product._id === detailProductId) || detailRecords.find(product => product._id === detailProductId) || null;
+  const detailWineId = detailProduct?.wineIdentityId;
+  useEffect(() => {
+    setDetailRecords([]);
+    if (!detailProductId || !detailWineId) return undefined;
+    const controller = new AbortController();
+    api.getProductFamily(detailProductId, { signal: controller.signal }).then(records => {
+      if (!controller.signal.aborted) setDetailRecords(records);
+    }).catch(() => {
+      if (!controller.signal.aborted) setSnackbar({ open: true, message: 'לא ניתן לטעון את יתר הבצירים. סגרו ונסו שוב.', severity: 'error' });
+    });
+    return () => controller.abort();
+  }, [detailProductId, detailWineId]);
+  const purchasedProducts = products.filter(product => product.bought);
+  const inStockProducts = products.filter(product => typeof product.stock === 'number' && product.stock > 0);
+  const visibleProducts = catalogView === 'purchased' ? purchasedProducts : catalogView === 'stock' ? inStockProducts : products;
+  const familyCounts = useMemo(() => ({ all: groupProductRecords(products).length, purchased: groupProductRecords(products.filter(product => product.bought)).length, stock: groupProductRecords(products.filter(product => typeof product.stock === 'number' && product.stock > 0)).length }), [products]);
 
   if (authLoading) {
     return (
@@ -421,12 +534,27 @@ function App() {
     );
   }
 
+  if (authError) {
+    return (
+      <CacheProvider value={cacheRtl}>
+        <ThemeProvider theme={theme}>
+          <CssBaseline />
+          <Box dir="rtl" display="flex" justifyContent="center" alignItems="center" minHeight="100vh" p={2}>
+            <Alert severity="error" action={<Button color="inherit" onClick={() => setAuthRetry(value => value + 1)}>נסה שוב</Button>}>
+              {authError}
+            </Alert>
+          </Box>
+        </ThemeProvider>
+      </CacheProvider>
+    );
+  }
+
   if (!user) {
     return (
       <CacheProvider value={cacheRtl}>
         <ThemeProvider theme={theme}>
           <CssBaseline />
-          <AuthForm onSuccess={(userData) => setUser(userData)} mode={mode} toggleDarkMode={toggleDarkMode} />
+          <AuthForm onSuccess={(userData) => { setAuthNotice(''); setUser(userData); }} mode={mode} toggleDarkMode={toggleDarkMode} notice={authNotice} />
         </ThemeProvider>
       </CacheProvider>
     );
@@ -437,787 +565,233 @@ function App() {
       <ThemeProvider theme={theme}>
         <CssBaseline />
         <Box dir="rtl" sx={{ flexGrow: 1 }}>
-          <AppBar position="static">
-            <Toolbar sx={{ flexWrap: 'wrap', gap: 1, py: 1 }}>
-              {/* First row: Title, user info, and logout */}
-              <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', gap: 1 }}>
-                <Typography variant="h6" component="div" sx={{ fontSize: { xs: '1rem', sm: '1.25rem' } }}>
+          <AppBar position="sticky">
+            <Container maxWidth={false} sx={pageContainerSx}>
+              <Toolbar disableGutters sx={{ minHeight: { xs: 56, sm: 64 }, gap: { xs: 0.5, sm: 1 }, flexWrap: 'wrap', py: { xs: 1, sm: 0 } }}>
+                <Typography variant="h6" component="div" sx={{ fontSize: { xs: '0.95rem', sm: '1.2rem' }, fontWeight: 600, whiteSpace: 'nowrap', textAlign: 'center' }}>
                   מעקב יינות ומשקאות
                 </Typography>
                 <Box sx={{ flexGrow: 1 }} />
-                <Button color="inherit" onClick={handleLogout} size="small" sx={{ minWidth: 'auto', px: { xs: 1, sm: 2 } }}>
-                  <LogoutIcon sx={{ display: { xs: 'block', sm: 'none' } }} />
-                  <Box component="span" sx={{ display: { xs: 'none', sm: 'block' } }}>יציאה</Box>
-                </Button>
-              </Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', gap: 1 }}>
-                <Typography variant="body2">
+                <Typography variant="body2" sx={{ display: { xs: 'none', sm: 'block' }, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   שלום, {user.username}
                 </Typography>
-                <IconButton color="inherit" onClick={toggleDarkMode} title={mode === 'light' ? 'מצב כהה' : 'מצב בהיר'} size="small">
-                  {mode === 'light' ? <DarkModeIcon /> : <LightModeIcon />}
-                </IconButton>
-              </Box>
-              {/* Second row: Add button */}
-              <Box sx={{ width: '100%' }}>
-                <Button color="inherit" variant="outlined" onClick={handleAddNew} size="small" startIcon={<AddIcon />}>
-                  הוסף חדש
-                </Button>
-              </Box>
-            </Toolbar>
+                <Tooltip title={mode === 'light' ? 'מצב כהה' : 'מצב בהיר'}>
+                  <IconButton color="inherit" onClick={toggleDarkMode} aria-label={mode === 'light' ? 'מצב כהה' : 'מצב בהיר'} size="small">
+                    {mode === 'light' ? <DarkModeIcon /> : <LightModeIcon />}
+                  </IconButton>
+                </Tooltip>
+                <Box role="group" aria-label="פעולות אוסף" sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1, order: { xs: 1, sm: 0 }, flexBasis: { xs: '100%', sm: 'auto' }, width: { xs: '100%', sm: 'auto' } }}>
+                <Tooltip title="הוסף פריט חדש (Ctrl+N)">
+                  <Button variant="contained" onClick={handleAddNew} aria-label="הוסף פריט חדש" sx={{ minWidth: 0, minHeight: 44, px: { xs: 1.25, sm: 2 }, gap: 0.5, whiteSpace: 'nowrap', fontWeight: 700, bgcolor: mode === 'dark' ? '#9b4c5b' : '#4a0e1e', color: '#fff', border: '1px solid rgba(255,255,255,0.35)', boxShadow: 'none', '&:hover': { bgcolor: mode === 'dark' ? '#af5b6a' : '#5f1b2b', boxShadow: 1 } }}>
+                    <AddIcon fontSize="small" />
+                    <Box component="span" sx={{ display: { xs: 'inline', sm: 'none' } }}>הוסף חדש</Box>
+                    <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>הוסף חדש</Box>
+                  </Button>
+                </Tooltip>
+                  <Button variant="outlined" color="inherit" onClick={() => setComparisonOpen(true)} sx={{ minHeight: 44, px: 1.25, whiteSpace: 'nowrap' }}>השוואת פרויקט</Button>
+                </Box>
+                <Tooltip title="יציאה">
+                  <Button color="inherit" onClick={handleLogout} size="small" aria-label="יציאה" sx={{ minWidth: 0, px: { xs: 0.5, sm: 1 }, gap: 0.5, whiteSpace: 'nowrap' }}>
+                    <LogoutIcon fontSize="small" />
+                    <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>יציאה</Box>
+                  </Button>
+                </Tooltip>
+                <Tooltip title="שינוי סיסמה">
+                  <IconButton color="inherit" size="small" aria-label="שינוי סיסמה" onClick={() => setPasswordOpen(true)}><LockIcon fontSize="small" /></IconButton>
+                </Tooltip>
+              </Toolbar>
+            </Container>
           </AppBar>
 
-        <Container maxWidth="xl" sx={{ mt: 2, mb: 3, px: { xs: 1, sm: 2, md: 3 } }}>
-          {/* Stats Bar */}
-          <Grid container spacing={1} sx={{ mb: 2 }}>
-            <Grid item xs={6} sm={3}>
-              <Paper sx={{ p: { xs: 1, sm: 2 }, textAlign: 'center' }}>
-                <Typography variant="h5" sx={{ fontSize: { xs: '1.25rem', sm: '1.5rem' } }} color="primary">{stats.totalCount}</Typography>
-                <Typography variant="body2" sx={{ fontSize: { xs: '0.7rem', sm: '0.875rem' } }} color="text.secondary">סה״כ פריטים</Typography>
-              </Paper>
-            </Grid>
-            <Grid item xs={6} sm={3}>
-              <Paper sx={{ p: { xs: 1, sm: 2 }, textAlign: 'center' }}>
-                <Typography variant="h5" sx={{ fontSize: { xs: '1.25rem', sm: '1.5rem' } }} color="primary">₪{stats.totalSpent.toFixed(0)}</Typography>
-                <Typography variant="body2" sx={{ fontSize: { xs: '0.7rem', sm: '0.875rem' } }} color="text.secondary">סה״כ הוצאות</Typography>
-              </Paper>
-            </Grid>
-            <Grid item xs={6} sm={3}>
-              <Paper sx={{ p: { xs: 1, sm: 2 }, textAlign: 'center' }}>
-                <Typography variant="h5" sx={{ fontSize: { xs: '1.25rem', sm: '1.5rem' } }} color="primary">{stats.totalLiked}</Typography>
-                <Typography variant="body2" sx={{ fontSize: { xs: '0.7rem', sm: '0.875rem' } }} color="text.secondary">מועדפים</Typography>
-              </Paper>
-            </Grid>
-            <Grid item xs={6} sm={3}>
-              <Paper sx={{ p: { xs: 1, sm: 2 }, textAlign: 'center' }}>
-                <Typography variant="h5" sx={{ fontSize: { xs: '1.25rem', sm: '1.5rem' } }} color="primary">{stats.totalItems}</Typography>
-                <Typography variant="body2" sx={{ fontSize: { xs: '0.7rem', sm: '0.875rem' } }} color="text.secondary">בקבוקים שנקנו</Typography>
-              </Paper>
-            </Grid>
-          </Grid>
+          <Container maxWidth={false} sx={{ ...pageContainerSx, mt: 2, mb: 3 }}>
+            {/* Stats Bar */}
+            {hasLoadedStats && <Grid container spacing={1} sx={{ mb: 2 }}>
+              <Grid item xs={6} sm={3}>
+                <Paper sx={statCardSx}>
+                  <Typography variant="h5" sx={{ fontSize: { xs: '1.1rem', sm: '1.25rem' } }} color="primary">{stats.totalItems}</Typography>
+                  <Typography variant="body2" sx={statLabelSx} color="text.secondary">סה״כ יחידות שנרכשו</Typography>
+                </Paper>
+              </Grid>
+              <Grid item xs={6} sm={3}>
+                <Paper sx={statCardSx}>
+                  <Typography variant="h5" sx={{ fontSize: { xs: '1.1rem', sm: '1.25rem' } }} color="primary">{formatWholeMoney(stats.totalSpent)}</Typography>
+                  <Typography variant="body2" sx={statLabelSx} color="text.secondary">סה״כ הוצאות</Typography>
+                </Paper>
+              </Grid>
+              <Grid item xs={6} sm={3}>
+                <Paper sx={statCardSx}>
+                  <Typography variant="h5" sx={{ fontSize: { xs: '1.1rem', sm: '1.25rem' } }} color="primary">{stats.totalLiked}</Typography>
+                  <Typography variant="body2" sx={statLabelSx} color="text.secondary">סה״כ מועדפים</Typography>
+                </Paper>
+              </Grid>
+              <Grid item xs={6} sm={3}>
+                <Paper sx={statCardSx}>
+                  <Typography variant="h5" sx={{ fontSize: { xs: '1.1rem', sm: '1.25rem' } }} color="primary">{stats.totalReviewed}</Typography>
+                  <Typography variant="body2" sx={statLabelSx} color="text.secondary">סה״כ מוצרים שנטעמו</Typography>
+                </Paper>
+              </Grid>
+            </Grid>}
 
-          {/* Yearly Stats */}
-          {stats.yearlyStats.length > 0 && (
-            <Paper sx={{ p: 2, mb: 3 }}>
-              <Typography variant="h6" gutterBottom>הוצאות לפי שנה</Typography>
-              <Grid container spacing={2}>
-                {stats.yearlyStats.map(year => (
-                  <Grid item xs={6} sm={4} md={2} key={year._id}>
-                    <Box textAlign="center">
-                      <Typography variant="h6">{year._id}</Typography>
-                      <Typography variant="body1" color="primary">₪{year.spent.toFixed(2)}</Typography>
-                      <Typography variant="caption" color="text.secondary">{year.count} פריטים</Typography>
-                    </Box>
-                  </Grid>
-                ))}
-              </Grid>
-            </Paper>
-          )}
-
-          {/* Filters */}
-          <Paper sx={{ p: { xs: 1, sm: 2 }, mb: 2 }} dir="rtl">
-            <Grid container spacing={1} alignItems="center" dir="rtl">
-              <Grid item xs={12} sm={6} md={3}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  placeholder="חיפוש..."
-                  value={filters.search}
-                  onChange={(e) => handleFilterChange('search', e.target.value)}
-                  inputProps={{ style: { textAlign: 'right' } }}
-                  InputProps={{
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <SearchIcon />
-                      </InputAdornment>
-                    ),
-                  }}
-                />
-              </Grid>
-              <Grid item xs={6} sm={3} md={2}>
-                <FormControl fullWidth size="small">
-                  <Select value={filters.type} onChange={(e) => handleFilterChange('type', e.target.value)} displayEmpty>
-                    <MenuItem value="">כל הסוגים</MenuItem>
-                    {TYPES.map(type => <MenuItem key={type} value={type}>{getLabel(type, TYPE_LABELS)}</MenuItem>)}
-                  </Select>
-                </FormControl>
-              </Grid>
-              <Grid item xs={6} sm={3} md={2}>
-                <FormControl fullWidth size="small">
-                  <Select value={filters.country} onChange={(e) => handleFilterChange('country', e.target.value)} displayEmpty>
-                    <MenuItem value="">כל הארצות</MenuItem>
-                    {COUNTRIES.map(country => <MenuItem key={country} value={country}>{getLabel(country, COUNTRY_LABELS)}</MenuItem>)}
-                  </Select>
-                </FormControl>
-              </Grid>
-              {filters.type === 'Wine' && (
-                <Grid item xs={6} sm={3} md={2}>
-                  <FormControl fullWidth size="small">
-                    <Select value={filters.wineType} onChange={(e) => handleFilterChange('wineType', e.target.value)} displayEmpty>
-                      <MenuItem value="">כל סוגי היין</MenuItem>
-                      {WINE_TYPES.map(type => <MenuItem key={type} value={type}>{getLabel(type, WINE_TYPE_LABELS)}</MenuItem>)}
-                    </Select>
-                  </FormControl>
-                </Grid>
-              )}
-              <Grid item xs={6} sm={3} md={2}>
-                <FormControl fullWidth size="small">
-                  <Select value={filters.fav} onChange={(e) => handleFilterChange('fav', e.target.value)} displayEmpty>
-                    <MenuItem value="">כל הפריטים</MenuItem>
-                    <MenuItem value="true">מועדפים בלבד</MenuItem>
-                  </Select>
-                </FormControl>
-              </Grid>
-              <Grid item xs={6} sm={3} md={2}>
-                <FormControl fullWidth size="small">
-                  <Select value={filters.purchased} onChange={(e) => handleFilterChange('purchased', e.target.value)} displayEmpty>
-                    <MenuItem value="">כל הסטטוסים</MenuItem>
-                    <MenuItem value="true">נרכש</MenuItem>
-                    <MenuItem value="false">רשימת משאלות</MenuItem>
-                  </Select>
-                </FormControl>
-              </Grid>
-              <Grid item xs={6} sm={3} md={2}>
-                <FormControl fullWidth size="small">
-                  <Select value={filters.reviewed} onChange={(e) => handleFilterChange('reviewed', e.target.value)} displayEmpty>
-                    <MenuItem value="">נסקר</MenuItem>
-                    <MenuItem value="true">נסקר</MenuItem>
-                    <MenuItem value="false">לא נסקר</MenuItem>
-                  </Select>
-                </FormControl>
-              </Grid>
-              <Grid item xs={6} sm={3} md={2}>
-                <FormControl fullWidth size="small">
-                  <Select value={filters.interested} onChange={(e) => handleFilterChange('interested', e.target.value)} displayEmpty>
-                    <MenuItem value="">מעוניין</MenuItem>
-                    <MenuItem value="true">מעוניין</MenuItem>
-                  </Select>
-                </FormControl>
-              </Grid>
-              <Grid item xs={6} sm={3} md={2}>
-                <FormControl fullWidth size="small">
-                  <Select value={filters.sortBy} onChange={(e) => handleFilterChange('sortBy', e.target.value)} displayEmpty>
-                    <MenuItem value="createdAt">תאריך הוספה</MenuItem>
-                    <MenuItem value="name">שם</MenuItem>
-                    <MenuItem value="price">מחיר</MenuItem>
-                    <MenuItem value="dateOfPurchase">תאריך רכישה</MenuItem>
-                  </Select>
-                </FormControl>
-              </Grid>
-              <Grid item xs={6} sm={3} md={2}>
-                <FormControl fullWidth size="small">
-                  <Select value={filters.order} onChange={(e) => handleFilterChange('order', e.target.value)} displayEmpty>
-                    <MenuItem value="desc">יורד</MenuItem>
-                    <MenuItem value="asc">עולה</MenuItem>
-                  </Select>
-                </FormControl>
-              </Grid>
-            </Grid>
-          </Paper>
-
-          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-
-          {loading ? (
-            <Box display="flex" justifyContent="center" py={4}>
-              <CircularProgress />
-            </Box>
-          ) : products.length === 0 ? (
-            <Paper sx={{ p: 4, textAlign: 'center' }}>
-              <Typography variant="h6" color="text.secondary">
-                לא נמצאו פריטים. הוסף את הבקבוק הראשון!
-              </Typography>
-            </Paper>
-          ) : (
-            <Grid container spacing={{ xs: 1, sm: 2, md: 3 }}>
-              {products.map(product => (
-                <Grid item xs={12} sm={6} md={4} lg={3} key={product._id}>
-                  <Card sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-                    {product.picture && (
-                      <CardMedia
-                        component="img"
-                        height="200"
-                        image={product.picture}
-                        alt={product.name}
-                        sx={{ objectFit: 'cover' }}
-                      />
-                    )}
-                    <CardContent sx={{ flexGrow: 1 }}>
-                      <Typography variant="h6" component="div" gutterBottom>
-                        {product.name}
-                      </Typography>
-                      <Box sx={{ mb: 1 }}>
-                        <Chip label={getLabel(product.type, TYPE_LABELS)} size="small" color="primary" sx={{ ml: 0.5 }} />
-                        {product.country && <Chip label={getLabel(product.country, COUNTRY_LABELS)} size="small" variant="outlined" sx={{ ml: 0.5 }} />}
-                        {product.kosher && <Chip label="כשר" size="small" color="secondary" />}
-                      </Box>
-                      {product.wineType && (
-                        <Typography variant="body2" color="text.secondary">{getLabel(product.wineType, WINE_TYPE_LABELS)}</Typography>
-                      )}
-                      {product.grapeType && product.grapeType.length > 0 && (
-                        <Typography variant="body2" color="text.secondary" sx={{ fontStyle: 'italic' }}>
-                          {product.grapeType.join(', ')}
+            {/* Yearly Stats */}
+            {hasLoadedStats && stats.yearlyStats.length > 0 && (
+              <Paper sx={{ p: { xs: 1.25, sm: 1.5 }, mb: 2 }}>
+                <Box sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: { xs: 'stretch', lg: 'center' }, gap: { xs: 1, lg: 2 } }}>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 600, whiteSpace: 'nowrap', textAlign: 'center' }}>מחיר פריטים לפי שנה</Typography>
+                  <Box sx={{
+                    flex: 1,
+                    display: 'grid',
+                    gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(4, minmax(0, 1fr))' },
+                    rowGap: 1,
+                    '& > :nth-of-type(2n)': { borderInlineStartWidth: { xs: 1, sm: 0 }, borderInlineStartStyle: 'solid', borderInlineStartColor: theme => theme.palette.divider },
+                    '& > :not(:nth-of-type(4n + 1))': { borderInlineStartWidth: { sm: 1 }, borderInlineStartStyle: 'solid', borderInlineStartColor: theme => theme.palette.divider },
+                  }}>
+                    {stats.yearlyStats.map(year => (
+                      <Box key={year._id} sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', px: 1, py: 0.5 }}>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{year._id}</Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+                          <Box component="span" dir="ltr" sx={{ color: 'primary.main', display: 'inline-block' }}>{formatWholeMoney(year.spent)}</Box>
+                          {' · '}{year.count} פריטים
                         </Typography>
-                      )}
-                      {product.description && (
-                        <Typography variant="body2" sx={{ mt: 1, mb: 1 }}>
-                          {product.description.length > 100 ? product.description.substring(0, 100) + '...' : product.description}
-                        </Typography>
-                      )}
-                      <Typography variant="h6" color="primary" sx={{ mt: 1 }}>
-                        ₪{product.price ? product.price.toFixed(2) : '0.00'}
-                      </Typography>
-                      {product.alcoholPercent > 0 && (
-                        <Typography variant="body2" color="text.secondary">{product.alcoholPercent}% ABV</Typography>
-                      )}
-                      {product.stock > 0 && (
-                        <Typography variant="body2" sx={{ mt: 1 }}>
-                          במלאי: {product.stock}
-                        </Typography>
-                      )}
-                      {product.pickupRange && (
-                        <Typography variant="body2" sx={{ mt: 1 }}>
-                          איסוף: {product.pickupRange}
-                          {product.pickupStatus && <Chip label="נאסף" size="small" color="success" sx={{ mr: 1 }} />}
-                        </Typography>
-                      )}
-                      {product.url && (
-                        <Button
-                          size="small"
-                          startIcon={<LinkIcon />}
-                          href={product.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          sx={{ mt: 1 }}
-                        >
-                          צפה במוצר
-                        </Button>
-                      )}
-                      {product.tags && product.tags.length > 0 && (
-                        <Box sx={{ mt: 1 }}>
-                          {product.tags.map(tag => (
-                            <Chip key={tag} label={tag} size="small" variant="outlined" sx={{ ml: 0.5, mb: 0.5 }} />
-                          ))}
-                        </Box>
-                      )}
-                      <Box sx={{ mt: 1 }}>
-                        {product.reviewed && <Chip label="נסקר" size="small" color="info" sx={{ ml: 0.5 }} />}
-                        {product.interested && <Chip label="מעוניין" size="small" color="warning" />}
                       </Box>
-                    </CardContent>
-                    <Divider />
-                    <CardActions sx={{ justifyContent: 'space-between' }}>
-                      <Box>
-                        <IconButton
-                          size="small"
-                          onClick={() => handleToggleField(product, 'liked')}
-                          color={product.liked ? 'primary' : 'default'}
-                          title="מועדף"
-                        >
-                          {product.liked ? <StarIcon /> : <StarBorderIcon />}
-                        </IconButton>
-                        <IconButton
-                          size="small"
-                          onClick={() => handleToggleField(product, 'bought')}
-                          color={product.bought ? 'success' : 'default'}
-                          title="נרכש"
-                        >
-                          {product.bought ? <CheckCircleIcon /> : <UncheckedIcon />}
-                        </IconButton>
-                        <IconButton
-                          size="small"
-                          onClick={() => handleToggleField(product, 'reviewed')}
-                          color={product.reviewed ? 'info' : 'default'}
-                          title="נסקר"
-                        >
-                          <ReviewIcon />
-                        </IconButton>
-                        <IconButton
-                          size="small"
-                          onClick={() => handleToggleField(product, 'interested')}
-                          color={product.interested ? 'warning' : 'default'}
-                          title="מעוניין"
-                        >
-                          <BookmarkIcon />
-                        </IconButton>
-                      </Box>
-                      <Box>
-                        <IconButton size="small" onClick={() => handleEdit(product)} title="עריכה">
-                          <EditIcon />
-                        </IconButton>
-                        <IconButton size="small" onClick={() => handleDelete(product)} color="error" title="מחיקה">
-                          <DeleteIcon />
-                        </IconButton>
-                      </Box>
-                    </CardActions>
-                  </Card>
-                </Grid>
-              ))}
-            </Grid>
-          )}
-        </Container>
-
-        {showForm && (
-          <ProductForm
-            product={editingProduct}
-            onSubmit={handleFormSubmit}
-            onClose={handleFormClose}
-          />
-        )}
-      </Box>
-    </ThemeProvider>
-    </CacheProvider>
-  );
-}
-
-function AuthForm({ onSuccess, mode, toggleDarkMode }) {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-
-    try {
-      // Use email field for login (backend expects email)
-      const data = await api.login(username, password);
-      localStorage.setItem('token', data.token);
-      onSuccess(data.user);
-    } catch (err) {
-      setError('שם משתמש או סיסמה שגויים');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <Box
-      dir="rtl"
-      sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        bgcolor: 'background.default',
-        position: 'relative',
-        p: 2,
-      }}
-    >
-      <IconButton
-        onClick={toggleDarkMode}
-        sx={{ position: 'absolute', top: 16, left: 16 }}
-        title={mode === 'light' ? 'מצב כהה' : 'מצב בהיר'}
-      >
-        {mode === 'light' ? <DarkModeIcon /> : <LightModeIcon />}
-      </IconButton>
-      <Paper sx={{ p: { xs: 2, sm: 4 }, maxWidth: 400, width: '100%' }}>
-        <Typography variant="h4" component="h1" align="center" gutterBottom color="primary">
-          מעקב יינות ומשקאות
-        </Typography>
-        <Typography variant="h6" align="center" gutterBottom>
-          התחברות
-        </Typography>
-
-        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-
-        <form onSubmit={handleSubmit}>
-          <TextField
-            fullWidth
-            label="שם משתמש"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            required
-            margin="normal"
-          />
-          <TextField
-            fullWidth
-            label="סיסמה"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            margin="normal"
-            inputProps={{ dir: 'ltr', style: { textAlign: 'left' } }}
-          />
-          <Button
-            type="submit"
-            fullWidth
-            variant="contained"
-            size="large"
-            disabled={loading}
-            sx={{ mt: 2 }}
-          >
-            {loading ? <CircularProgress size={24} /> : 'התחברות'}
-          </Button>
-        </form>
-      </Paper>
-    </Box>
-  );
-}
-
-function ProductForm({ product, onSubmit, onClose }) {
-  const [formData, setFormData] = useState({
-    name: product?.name || '',
-    description: product?.description || '',
-    price: product?.price || '',
-    type: product?.type || 'Wine',
-    country: product?.country || '',
-    wineType: product?.wineType || '',
-    grapeTypes: product?.grapeType || [],
-    kosher: product?.kosher || false,
-    url: product?.url || '',
-    tags: product?.tags?.join(', ') || '',
-    liked: product?.liked || false,
-    bought: product?.bought || false,
-    picture: product?.picture || '',
-    dateOfPurchase: product?.dateOfPurchase ? product.dateOfPurchase.split('T')[0] : '',
-    pickupDate: product?.pickupDate ? product.pickupDate.split('T')[0] : '',
-    pickupStatus: product?.pickupStatus || false,
-    reviewed: product?.reviewed || false,
-    interested: product?.interested || false,
-    stock: product?.stock || '',
-  });
-
-  const [availableGrapeTypes, setAvailableGrapeTypes] = useState([]);
-  const [newGrapeType, setNewGrapeType] = useState('');
-
-  useEffect(() => {
-    // Fetch available grape types
-    api.getGrapeTypes().then(setAvailableGrapeTypes).catch(() => {});
-  }, []);
-
-
-  const handleGrapeTypeToggle = (grape) => {
-    setFormData(prev => ({
-      ...prev,
-      grapeTypes: prev.grapeTypes.includes(grape)
-        ? prev.grapeTypes.filter(g => g !== grape)
-        : [...prev.grapeTypes, grape]
-    }));
-  };
-
-  const handleAddNewGrapeType = () => {
-    if (newGrapeType.trim() && !formData.grapeTypes.includes(newGrapeType.trim())) {
-      setFormData(prev => ({
-        ...prev,
-        grapeTypes: [...prev.grapeTypes, newGrapeType.trim()]
-      }));
-      setNewGrapeType('');
-    }
-  };
-
-  const handleChange = (e) => {
-    const { name, value, type, checked } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: type === 'checkbox' ? checked : value,
-    }));
-  };
-
-  const handleImageChange = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setFormData(prev => ({ ...prev, picture: reader.result }));
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-
-    const data = {
-      ...formData,
-      price: parseFloat(formData.price) || 0,
-      stock: parseInt(formData.stock) || 0,
-      grapeType: formData.grapeTypes,
-      tags: formData.tags ? formData.tags.split(',').map(s => s.trim()).filter(Boolean) : [],
-      dateOfPurchase: formData.dateOfPurchase || undefined,
-      pickupDate: formData.pickupDate || undefined,
-    };
-
-    delete data.grapeTypes;
-
-    onSubmit(data);
-  };
-
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      maxWidth="sm"
-      fullWidth
-      dir="rtl"
-      PaperProps={{
-        sx: {
-          m: { xs: 1, sm: 2 },
-          maxHeight: { xs: 'calc(100% - 16px)', sm: 'calc(100% - 64px)' },
-          width: { xs: 'calc(100% - 16px)', sm: 'auto' },
-          direction: 'rtl',
-        }
-      }}
-    >
-      <DialogTitle sx={{ pb: 1, fontSize: { xs: '1.1rem', sm: '1.25rem' }, textAlign: 'right' }}>
-        {product ? 'עריכת פריט' : 'הוספת פריט חדש'}
-      </DialogTitle>
-      <form onSubmit={handleSubmit}>
-        <DialogContent dividers sx={{ p: { xs: 1.5, sm: 2 } }}>
-          <Grid container spacing={1.5}>
-            <Grid item xs={12}>
-              <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block', textAlign: 'left' }}>שם</Typography>
-              <TextField
-                fullWidth
-                size="small"
-                name="name"
-                value={formData.name}
-                onChange={handleChange}
-                required
-              />
-            </Grid>
-
-            <Grid item xs={6}>
-              <FormControl fullWidth size="small">
-                <Select name="type" value={formData.type} onChange={handleChange} displayEmpty>
-                  {TYPES.map(type => <MenuItem key={type} value={type}>{getLabel(type, TYPE_LABELS)}</MenuItem>)}
-                </Select>
-              </FormControl>
-            </Grid>
-            <Grid item xs={6}>
-              <FormControl fullWidth size="small">
-                <Select name="country" value={formData.country} onChange={handleChange} displayEmpty>
-                  <MenuItem value="">ארץ</MenuItem>
-                  {COUNTRIES.map(country => <MenuItem key={country} value={country}>{getLabel(country, COUNTRY_LABELS)}</MenuItem>)}
-                </Select>
-              </FormControl>
-            </Grid>
-
-            {formData.type === 'Wine' && (
-              <>
-                <Grid item xs={12}>
-                  <FormControl fullWidth size="small">
-                    <Select name="wineType" value={formData.wineType} onChange={handleChange} displayEmpty>
-                      <MenuItem value="">סוג יין</MenuItem>
-                      {WINE_TYPES.map(type => <MenuItem key={type} value={type}>{getLabel(type, WINE_TYPE_LABELS)}</MenuItem>)}
-                    </Select>
-                  </FormControl>
-                </Grid>
-                <Grid item xs={12}>
-                  <Typography variant="body2" color="text.secondary" gutterBottom sx={{ textAlign: 'left' }}>
-                    זני ענבים
-                  </Typography>
-                  {availableGrapeTypes.length > 0 && (
-                    <Box sx={{ mb: 1, textAlign: 'left' }}>
-                      <Typography variant="caption" color="text.secondary">
-                        לחץ לבחירה:
-                      </Typography>
-                      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5, justifyContent: 'flex-start' }}>
-                        {availableGrapeTypes.map(grape => (
-                          <Chip
-                            key={grape}
-                            label={grape}
-                            size="small"
-                            onClick={() => handleGrapeTypeToggle(grape)}
-                            color={formData.grapeTypes.includes(grape) ? 'primary' : 'default'}
-                            variant={formData.grapeTypes.includes(grape) ? 'filled' : 'outlined'}
-                          />
-                        ))}
-                      </Box>
-                    </Box>
-                  )}
-                  <Box sx={{ display: 'flex', gap: 1, mb: 1 }}>
-                    <Button variant="outlined" color="primary" size="small" onClick={handleAddNewGrapeType} disabled={!newGrapeType.trim()}>
-                      הוסף
-                    </Button>
-                    <TextField
-                      size="small"
-                      placeholder="הוסף זן חדש"
-                      value={newGrapeType}
-                      onChange={(e) => setNewGrapeType(e.target.value)}
-                      onKeyPress={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddNewGrapeType())}
-                      sx={{ flexGrow: 1 }}
-                      inputProps={{ style: { textAlign: 'right' } }}
-                    />
+                    ))}
                   </Box>
-                  {formData.grapeTypes.length > 0 && (
-                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, textAlign: 'left' }}>
-                      <Typography variant="caption" color="text.secondary" sx={{ width: '100%', textAlign: 'left' }}>
-                        נבחרו:
-                      </Typography>
-                      {formData.grapeTypes.map(grape => (
-                        <Chip
-                          key={grape}
-                          label={grape}
-                          size="small"
-                          onDelete={() => handleGrapeTypeToggle(grape)}
-                          color="primary"
-                        />
-                      ))}
-                    </Box>
-                  )}
-                </Grid>
-              </>
+                </Box>
+              </Paper>
             )}
 
-            <Grid item xs={12}>
-              <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block', textAlign: 'left' }}>תיאור</Typography>
-              <TextField
-                fullWidth
-                size="small"
-                name="description"
-                value={formData.description}
-                onChange={handleChange}
-                multiline
-                rows={2}
+            {/* Filters */}
+            {catalogView !== 'pending' && (
+              <FilterPanel
+                filters={filters}
+                countries={availableCountries}
+                onFilterChange={handleFilterChange}
+                onClearFilters={handleClearFilters}
+                hasActiveFilters={hasActiveFilters}
+                expanded={filtersExpanded}
+                onToggleExpanded={() => setFiltersExpanded(!filtersExpanded)}
               />
-            </Grid>
+            )}
 
-            <Grid item xs={6}>
-              <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block', textAlign: 'left' }}>(₪) מחיר</Typography>
-              <TextField
-                fullWidth
-                size="small"
-                name="price"
-                type="number"
-                value={formData.price}
-                onChange={handleChange}
-                inputProps={{ step: 0.01, min: 0 }}
-              />
-            </Grid>
-            <Grid item xs={6}>
-              <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block', textAlign: 'left' }}>מלאי</Typography>
-              <TextField
-                fullWidth
-                size="small"
-                name="stock"
-                type="number"
-                value={formData.stock}
-                onChange={handleChange}
-                inputProps={{ min: 0 }}
-              />
-            </Grid>
+            {error && (
+              <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" onClick={fetchProducts}>נסה שוב</Button>}>
+                {error}
+              </Alert>
+            )}
 
-            <Grid item xs={6}>
-              <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block', textAlign: 'left' }}>תאריך רכישה</Typography>
-              <TextField
-                fullWidth
-                size="small"
-                name="dateOfPurchase"
-                type="date"
-                value={formData.dateOfPurchase}
-                onChange={handleChange}
-                inputProps={{ style: { textAlign: 'right' } }}
-              />
-            </Grid>
+            {(!error || hasLoadedStats) && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(4, minmax(0, 1fr))' }, gap: 1, mb: 2, '& > button': { minHeight: 48, px: 1, fontSize: '0.875rem', minWidth: 0 } }}>
+              {[
+                ['all', `כל המוצרים${completeCatalogRef.current || !hasActiveFilters ? ` (${completeCatalogRef.current ? familyCounts.all : stats.totalCount})` : ''}`],
+                ['purchased', `המוצרים שרכשתי (${familyCounts.purchased})`],
+                ['stock', `במלאי${completeCatalogRef.current ? ` (${familyCounts.stock})` : !hasActiveFilters && stats.inStockCount != null ? ` (${stats.inStockCount})` : ''}`],
+                ['pending', `הזמנות ממתינות (${pendingOrders.length})`],
+              ].map(([value, label]) => (
+                <Button key={value} size="small" variant={catalogView === value ? 'contained' : 'outlined'} aria-pressed={catalogView === value} onClick={() => handleCatalogViewChange(value)}>{label}</Button>
+              ))}
+            </Box>}
 
-            <Grid item xs={6}>
-              <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block', textAlign: 'left' }}>תאריך איסוף</Typography>
-              <TextField
-                fullWidth
-                size="small"
-                name="pickupDate"
-                type="date"
-                value={formData.pickupDate}
-                onChange={handleChange}
-                inputProps={{ style: { textAlign: 'right' } }}
-              />
-            </Grid>
-
-            <Grid item xs={12}>
-              <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block', textAlign: 'left' }}>קישור למוצר</Typography>
-              <TextField
-                fullWidth
-                size="small"
-                name="url"
-                type="url"
-                value={formData.url}
-                onChange={handleChange}
-                placeholder="https://..."
-              />
-            </Grid>
-
-            <Grid item xs={12}>
-              <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block', textAlign: 'left' }}>תגיות (מופרדות בפסיק)</Typography>
-              <TextField
-                fullWidth
-                size="small"
-                name="tags"
-                value={formData.tags}
-                onChange={handleChange}
-                placeholder="לדוגמה: מתנה, אירוע מיוחד"
-                inputProps={{ style: { textAlign: 'right' } }}
-              />
-            </Grid>
-
-            <Grid item xs={12}>
-              <Button
-                variant="contained"
-                component="label"
-                fullWidth
-                size="small"
-                color="primary"
-              >
-                העלאת תמונה
-                <input type="file" accept="image/*" hidden onChange={handleImageChange} />
-              </Button>
-              {formData.picture && (
-                <Box sx={{ mt: 1, textAlign: 'center' }}>
-                  <img src={formData.picture} alt="תצוגה מקדימה" style={{ maxWidth: '100%', maxHeight: 150 }} />
-                </Box>
-              )}
-            </Grid>
-
-            <Grid item xs={12}>
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, justifyContent: 'flex-end' }}>
-                <FormControlLabel
-                  labelPlacement="start"
-                  control={<Checkbox name="liked" checked={formData.liked} onChange={handleChange} size="small" />}
-                  label={<Typography variant="body2">מועדף</Typography>}
-                  sx={{ ml: 0, mr: 0 }}
-                />
-                <FormControlLabel
-                  labelPlacement="start"
-                  control={<Checkbox name="bought" checked={formData.bought} onChange={handleChange} size="small" />}
-                  label={<Typography variant="body2">נרכש</Typography>}
-                  sx={{ ml: 0, mr: 0 }}
-                />
-                <FormControlLabel
-                  labelPlacement="start"
-                  control={<Checkbox name="pickupStatus" checked={formData.pickupStatus} onChange={handleChange} size="small" />}
-                  label={<Typography variant="body2">נאסף</Typography>}
-                  sx={{ ml: 0, mr: 0 }}
-                />
-                <FormControlLabel
-                  labelPlacement="start"
-                  control={<Checkbox name="reviewed" checked={formData.reviewed} onChange={handleChange} size="small" />}
-                  label={<Typography variant="body2">נסקר</Typography>}
-                  sx={{ ml: 0, mr: 0 }}
-                />
-                <FormControlLabel
-                  labelPlacement="start"
-                  control={<Checkbox name="interested" checked={formData.interested} onChange={handleChange} size="small" />}
-                  label={<Typography variant="body2">מעוניין</Typography>}
-                  sx={{ ml: 0, mr: 0 }}
-                />
-                <FormControlLabel
-                  labelPlacement="start"
-                  control={<Checkbox name="kosher" checked={formData.kosher} onChange={handleChange} size="small" />}
-                  label={<Typography variant="body2">כשר</Typography>}
-                  sx={{ ml: 0, mr: 0 }}
-                />
+            {loading ? (
+              <Box display="flex" justifyContent="center" py={4}>
+                <CircularProgress />
               </Box>
-            </Grid>
-          </Grid>
-        </DialogContent>
-        <DialogActions sx={{ px: 2, py: 1.5 }}>
-          <Button onClick={onClose} size="small" color="inherit" sx={{ color: 'text.primary' }}>ביטול</Button>
-          <Button type="submit" variant="contained" size="small" color="primary">{product ? 'שמור' : 'הוסף'}</Button>
-        </DialogActions>
-      </form>
-    </Dialog>
+            ) : error ? null : catalogView === 'pending' ? (
+              <PendingOrders orders={pendingOrders} onUpdateStatus={handleOrderStatusUpdate} onReceive={handleReceiveProduct} onOpenProduct={product => setDetailProductId(product._id)} />
+            ) : visibleProducts.length === 0 ? (
+              <Paper sx={{ p: 6, textAlign: 'center' }}>
+                <Box sx={{ mb: 2 }}>
+                  {hasActiveFilters || catalogView === 'stock' || catalogView === 'purchased' ? (
+                    <SearchOffIcon sx={{ fontSize: 64, color: 'text.disabled' }} />
+                  ) : (
+                    <WineBarIcon sx={{ fontSize: 64, color: 'text.disabled' }} />
+                  )}
+                </Box>
+                <Typography variant="h6" color="text.secondary" gutterBottom>
+                  {catalogView === 'stock' ? 'אין מוצרים במלאי' : catalogView === 'purchased' ? 'אין מוצרים שנרכשו התואמים למסננים' : hasActiveFilters ? 'לא נמצאו פריטים התואמים לחיפוש' : 'האוסף שלך ריק'}
+                </Typography>
+                <Typography variant="body2" color="text.disabled" sx={{ mb: 2 }}>
+                  {catalogView === 'stock' ? 'אפשר לעבור לכל המוצרים או לעדכן את המלאי' : catalogView === 'purchased' ? 'אפשר לעבור לכל המוצרים או לשנות את המסננים' : hasActiveFilters ? 'נסה לשנות את המסננים או לנקות את החיפוש' : 'הוסף את הבקבוק הראשון לאוסף!'}
+                </Typography>
+                {catalogView === 'stock' || catalogView === 'purchased' ? (
+                  <Button variant="outlined" onClick={() => handleCatalogViewChange('all')}>כל המוצרים</Button>
+                ) : hasActiveFilters ? (
+                  <Button variant="outlined" onClick={handleClearFilters} startIcon={<ClearIcon />}>
+                    נקה מסננים
+                  </Button>
+                ) : (
+                  <Button variant="contained" onClick={handleAddNew} startIcon={<AddIcon />}>
+                    הוסף פריט ראשון
+                  </Button>
+                )}
+              </Paper>
+            ) : (
+              <WindowedProductGrid products={visibleProducts} catalogProducts={allProducts} onEdit={handleEdit} onDelete={handleDeleteClick} onToggleField={handleToggleField} onOpenProduct={product => setDetailProductId(product._id)} />
+            )}
+          </Container>
+
+          <ProjectComparisonDialog onCatalogUpdated={fetchProducts} onStockChange={handleStockChange} open={comparisonOpen} onClose={() => setComparisonOpen(false)} onEdit={handleEdit} onDelete={handleDeleteClick} onToggleField={handleToggleField} />
+          <ProductDetailsDialog
+            product={detailProduct}
+            onStockChange={handleStockChange}
+            products={detailRecords}
+            onClose={() => setDetailProductId(null)}
+            onEdit={handleEdit}
+            onDelete={handleDeleteClick}
+            onToggleField={async (product, field) => {
+              const updated = await handleToggleField(product, field);
+              if (updated) setDetailRecords(previous => previous.map(record => record._id === updated._id ? updated : record));
+              return updated;
+            }}
+          />
+
+          {showForm && (
+            <ProductForm
+              product={editingProduct}
+              onSubmit={handleFormSubmit}
+              onClose={handleFormClose}
+              saving={saving}
+              formError={formError}
+            />
+          )}
+
+          {passwordOpen && <ChangePasswordDialog onClose={() => setPasswordOpen(false)} onChanged={() => { setAuthNotice('הסיסמה עודכנה. יש להתחבר עם הסיסמה החדשה'); handleLogout(); }} />}
+
+          {/* Delete Confirmation Dialog */}
+          <Dialog
+            open={deleteConfirm.open}
+            onClose={handleDeleteCancel}
+            dir="rtl"
+            PaperProps={{ sx: { direction: 'rtl' } }}
+          >
+            <DialogTitle>אישור מחיקה</DialogTitle>
+            <DialogContent>
+              <DialogContentText>
+                האם למחוק את "{deleteConfirm.product?.name}"?
+              </DialogContentText>
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={handleDeleteCancel} color="inherit">ביטול</Button>
+              <Button onClick={handleDeleteConfirm} color="error" variant="contained">מחק</Button>
+            </DialogActions>
+          </Dialog>
+
+          {/* Snackbar for notifications */}
+          <Snackbar
+            open={snackbar.open}
+            autoHideDuration={4000}
+            onClose={() => setSnackbar(prev => ({ ...prev, open: false }))}
+            anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+          >
+            <Alert
+              onClose={() => setSnackbar(prev => ({ ...prev, open: false }))}
+              severity={snackbar.severity}
+              variant="filled"
+              sx={{ width: '100%' }}
+            >
+              {snackbar.message}
+            </Alert>
+          </Snackbar>
+        </Box>
+      </ThemeProvider>
+    </CacheProvider>
   );
 }
 

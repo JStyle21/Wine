@@ -1,0 +1,94 @@
+name: wine-production
+
+services:
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        REACT_APP_API_URL: /wine/api
+        PUBLIC_URL: /wine
+    ports:
+      - "127.0.0.1:${WINE_PORT:-3002}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      NODE_ENV: production
+      PORT: 5001
+      MONGO_URI: mongodb://mongodb:27017/wineApp
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      ALLOW_REGISTRATION: "false"
+      IMAGE_CACHE_DIR: /app/image-cache
+    volumes:
+      - image_cache:/app/image-cache
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:5001/api/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 20s
+      retries: 4
+      start_period: 30s
+    restart: unless-stopped
+
+  mongodb:
+    image: mongo:6.0
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      # Starting mongosh repeatedly is expensive on small Oracle instances.
+      # The backend's health endpoint also checks its MongoDB connection.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/27017"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    environment:
+      WINE_DOMAIN: ${WINE_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+    restart: unless-stopped
+
+  # Direct-IP HTTPS leaves port 80 available for another site. Let's Encrypt
+  # validates the public IP through the TLS-ALPN challenge on port 443.
+  caddy-ip:
+    image: caddy:2.11.7-alpine
+    profiles: ["ip-https"]
+    environment:
+      WINE_PUBLIC_IP: ${WINE_PUBLIC_IP:-}
+    ports:
+      - "443:443/tcp"
+    volumes:
+      - ./deploy/Caddyfile.ip:/etc/caddy/Caddyfile:ro
+      - caddy_ip_data:/data
+      - caddy_ip_config:/config
+    depends_on:
+      - frontend
+    restart: unless-stopped
+
+volumes:
+  mongodb_data:
+  image_cache:
+  caddy_data:
+  caddy_config:
+  caddy_ip_data:
+  caddy_ip_config:

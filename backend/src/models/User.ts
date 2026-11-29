@@ -5,6 +5,7 @@ export interface IUser extends Document {
   username: string;
   email?: string;
   password: string;
+  sessionVersion: number;
   comparePassword(candidatePassword: string): Promise<boolean>;
 }
 
@@ -27,8 +28,9 @@ const UserSchema: Schema = new Schema({
   password: {
     type: String,
     required: true,
-    minlength: 6
+    minlength: 10
   },
+  sessionVersion: { type: Number, default: 0, min: 0 },
 }, { timestamps: true });
 
 // Hash password before saving
@@ -36,6 +38,7 @@ UserSchema.pre('save', async function(next) {
   if (!this.isModified('password')) return next();
 
   try {
+    if (!this.isNew) this.$inc('sessionVersion', 1);
     const salt = await bcrypt.genSalt(12);
     this.password = await bcrypt.hash(this.password as string, salt);
     next();

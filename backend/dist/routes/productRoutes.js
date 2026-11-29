@@ -2,8 +2,19 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const productController_1 = require("../controllers/productController");
+const auth_1 = require("../middleware/auth");
+const projectController_1 = require("../controllers/projectController");
 const router = (0, express_1.Router)();
-router.post('/products', productController_1.addProduct);
-router.get('/products', productController_1.getProducts);
-router.get('/products/suggestions', productController_1.getSuggestions);
+router.post('/projects/compare', auth_1.auth, projectController_1.compareProject);
+router.get('/projects/images/:id', auth_1.auth, projectController_1.getProjectOfferImage);
+// All product routes require authentication
+router.post('/products', auth_1.auth, productController_1.addProduct);
+router.get('/products', auth_1.auth, productController_1.getProducts);
+router.get('/products/suggestions', auth_1.auth, productController_1.getSuggestions);
+router.get('/products/grape-types', auth_1.auth, productController_1.getGrapeTypes);
+router.get('/products/:id/image', auth_1.auth, productController_1.getProductImage);
+router.get('/products/:id/family', auth_1.auth, productController_1.getProductFamily);
+router.get('/products/:id', auth_1.auth, productController_1.getProduct);
+router.put('/products/:id', auth_1.auth, productController_1.updateProduct);
+router.delete('/products/:id', auth_1.auth, productController_1.deleteProduct);
 exports.default = router;

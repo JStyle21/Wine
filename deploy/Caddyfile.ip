@@ -1,0 +1,21 @@
+{
+    auto_https disable_redirects
+    default_sni {$WINE_PUBLIC_IP}
+}
+
+{$WINE_PUBLIC_IP} {
+    tls {
+        issuer acme https://acme-v02.api.letsencrypt.org/directory {
+            profile shortlived
+            disable_http_challenge
+        }
+    }
+    redir / /wine/ 302
+    redir /wine /wine/ 308
+    handle /wine/* {
+        reverse_proxy frontend:80
+    }
+    handle {
+        respond "Not found" 404
+    }
+}

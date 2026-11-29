@@ -18,31 +18,30 @@ app.use(express.json({ limit: '10mb' })); // Increased limit for base64 image up
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
 // Routes
+app.get('/api/health', (_req, res) => {
+  const connected = mongoose.connection.readyState === 1;
+  res.status(connected ? 200 : 503).json({ status: connected ? 'ok' : 'unavailable' });
+});
 app.use('/api/auth', authRoutes);
 app.use('/api', productRoutes);
 
 // Seed admin user
 const seedAdminUser = async () => {
-  try {
-    const existingAdmin = await User.findOne({ username: 'admin' });
-    if (!existingAdmin) {
-      const adminUser = new User({
-        username: 'admin',
-        password: '123wineqwe'
-      });
-      await adminUser.save();
-      console.log('Admin user created successfully');
-    } else {
-      console.log('Admin user already exists');
-    }
-  } catch (error) {
-    console.error('Error seeding admin user:', error);
+  const username = process.env.ADMIN_USERNAME || 'admin';
+  const password = process.env.ADMIN_PASSWORD;
+  if (!password) {
+    console.log('Admin seed skipped: ADMIN_PASSWORD is not configured');
+    return;
   }
+  if (password.length < 10) throw new Error('ADMIN_PASSWORD must contain at least 10 characters');
+  if (await User.exists({ username })) return;
+  await new User({ username, password }).save();
+  console.log('Initial admin user created');
 };
 
 // Connect to MongoDB
-if (!MONGO_URI) {
-  console.error('MONGO_URI is not defined in .env file');
+if (!MONGO_URI || !process.env.JWT_SECRET) {
+  console.error('MONGO_URI and JWT_SECRET must be configured');
   process.exit(1);
 }
 
@@ -50,9 +49,9 @@ mongoose.connect(MONGO_URI)
   .then(async () => {
     console.log('MongoDB connected successfully');
     await seedAdminUser();
+    app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
   })
-  .catch(err => console.error('MongoDB connection error:', err));
-
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+  .catch(err => {
+    console.error('Backend startup failed:', err);
+    process.exit(1);
+  });

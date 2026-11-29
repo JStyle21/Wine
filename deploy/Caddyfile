@@ -1,0 +1,10 @@
+{$WINE_DOMAIN} {
+    redir / /wine/ 302
+    redir /wine /wine/ 308
+    handle /wine/* {
+        reverse_proxy frontend:80
+    }
+    handle {
+        respond "Not found" 404
+    }
+}

@@ -3,10 +3,9 @@ services:
     build:
       context: ./frontend
       args:
-        # This ensures the frontend build uses the correct API URL for the backend service
-        REACT_APP_API_URL: http://localhost:5001/api
+        REACT_APP_API_URL: /api
     ports:
-      - "3000:80" # Map host port 3000 to container port 80 (Nginx)
+      - "3002:80" # Map host port 3002 to container port 80 (Nginx)
     restart: unless-stopped
 
   backend:
@@ -19,12 +18,17 @@ services:
       NODE_ENV: production
       PORT: 5001
       MONGO_URI: mongodb://mongodb:27017/wineApp # 'mongodb' is the service name of the MongoDB container
-      JWT_SECRET: your-super-secret-jwt-key-change-in-production # Change this in production!
+      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key-change-in-production} # Local development only
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      IMAGE_CACHE_DIR: /app/image-cache
       # Add any other backend environment variables here
     # env_file:
     #   - ./backend/.env # If you have a .env file in your backend directory
     depends_on:
       - mongodb
+    volumes:
+      - image_cache:/app/image-cache
     restart: unless-stopped
 
   mongodb:
@@ -36,4 +40,5 @@ services:
     restart: unless-stopped
 
 volumes:
-  mongodb_data: {} 
+  mongodb_data: {}
+  image_cache: {}
